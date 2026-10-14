@@ -1,0 +1,14 @@
+package com.selfhealing.cicd.parser;
+
+public enum ErrorType {
+    SYNTAX_ERROR,
+    COMPILATION_ERROR,
+    DEPENDENCY_ERROR,
+    TEST_FAILURE,
+    CONFIGURATION_ERROR,
+    ENVIRONMENT_ERROR,
+    DOCKER_ERROR,
+    PORT_ERROR,
+    BUILD_COMMAND_ERROR,
+    UNKNOWN_ERROR
+}
