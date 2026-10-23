@@ -32,4 +32,14 @@ class DockerConfigTest {
     void rejectsMissingWorkingDirectory() {
         assertThrows(IllegalArgumentException.class, () -> DockerConfig.defaults(workingDirectory.resolve("missing")));
     }
+
+    @Test
+    void providesMavenDefaults() {
+        DockerConfig config = DockerConfig.mavenDefaults(workingDirectory);
+
+        assertEquals("maven:3.9-eclipse-temurin-21", config.image());
+        assertEquals("", config.dependencyCommand());
+        assertEquals("mvn -B -DskipTests package", config.buildCommand());
+        assertEquals("mvn -B test", config.testCommand());
+    }
 }

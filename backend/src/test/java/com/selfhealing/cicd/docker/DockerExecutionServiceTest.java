@@ -60,6 +60,18 @@ class DockerExecutionServiceTest {
     }
 
     @Test
+    void detectsMavenProjectForVerification() throws Exception {
+        Files.writeString(workingDirectory.resolve("pom.xml"), "<project/>");
+        RecordingDockerManager docker = new RecordingDockerManager(true, result(0, false));
+
+        DockerExecutionResult result = new DockerExecutionService(docker).verify(workingDirectory);
+
+        assertTrue(result.success());
+        assertEquals("maven:3.9-eclipse-temurin-21", docker.config.image());
+        assertEquals("mvn -B test", docker.config.testCommand());
+    }
+
+    @Test
     void reportsSuccessfulVerificationAndSkipsMissingScripts() {
         DockerExecutionService service = new DockerExecutionService(new FakeDockerManager(true, result(0, false)));
 
@@ -75,7 +87,7 @@ class DockerExecutionServiceTest {
         return new DockerManager.DockerRunResult(exitCode, "stdout", "stderr", timedOut);
     }
 
-    private static final class FakeDockerManager extends DockerManager {
+    private static class FakeDockerManager extends DockerManager {
         private final boolean available;
         private final DockerRunResult result;
 
@@ -92,6 +104,20 @@ class DockerExecutionServiceTest {
         @Override
         public DockerRunResult execute(DockerConfig config, boolean runBuild, boolean runTests) {
             return result;
+        }
+    }
+
+    private static final class RecordingDockerManager extends FakeDockerManager {
+        private DockerConfig config;
+
+        private RecordingDockerManager(boolean available, DockerRunResult result) {
+            super(available, result);
+        }
+
+        @Override
+        public DockerRunResult execute(DockerConfig config, boolean runBuild, boolean runTests) {
+            this.config = config;
+            return super.execute(config, runBuild, runTests);
         }
     }
 }

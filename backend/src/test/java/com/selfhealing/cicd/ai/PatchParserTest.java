@@ -22,14 +22,28 @@ class PatchParserTest {
     }
 
     @Test
+    void parsesJsonWrappedInJsonCodeFence() {
+        PatchProposalView result = parse("""
+                ```json
+                {"success":true,"strategy":"FIX_SYNTAX","summary":"Fix syntax","filePath":"src/app.js",
+                "replacementContent":"const value = 1;","explanation":"Corrected syntax"}
+                ```
+                """);
+
+        assertEquals("FIX_SYNTAX", result.strategy().name());
+        assertEquals("src/app.js", result.filePath());
+    }
+
+    @Test
     void rejectsMalformedJson() {
         assertThrows(PatchParser.PatchValidationException.class, () -> parser.parse("{"));
     }
 
     @Test
     void rejectsMissingFields() {
-        assertThrows(PatchParser.PatchValidationException.class,
+        PatchParser.PatchValidationException exception = assertThrows(PatchParser.PatchValidationException.class,
                 () -> parser.parse("{\"success\":true,\"strategy\":\"FIX_SYNTAX\"}"));
+        assertEquals("Missing or invalid field: summary", exception.getMessage());
     }
 
     @Test

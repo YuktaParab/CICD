@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -145,9 +146,21 @@ public class GithubService {
                 throw new GithubCheckoutException("Repository workspace is not allowed.");
             }
             target = ownerDirectory.resolve(repo).normalize();
-            if (!target.startsWith(canonicalRoot) || Files.exists(target)) {
-                throw new GithubCheckoutException("Repository workspace is already in use.");
+            if (!target.startsWith(canonicalRoot)) {
+                throw new GithubCheckoutException("Repository workspace is not allowed.");
             }
+            if (Files.exists(target)) {
+                Path canonicalTarget = target.toRealPath();
+                if (!canonicalTarget.startsWith(canonicalRoot)
+                        || !matchesExistingCheckout(canonicalTarget, owner, repo, branch)) {
+                    throw new GithubCheckoutException(
+                            "Repository workspace is already in use by a different checkout. "
+                                    + "Choose another workspace root; the existing repository was not changed.");
+                }
+                return new CheckoutResult(owner + "/" + repo, branch, canonicalTarget);
+            }
+        } catch (GithubCheckoutException exception) {
+            throw exception;
         } catch (IOException exception) {
             throw new GithubCheckoutException("Repository workspace is not available.", exception);
         }
@@ -155,6 +168,51 @@ public class GithubService {
         ensureGitAvailable();
         runGitClone(owner, repo, branch, target, token);
         return new CheckoutResult(owner + "/" + repo, branch, target.toAbsolutePath().normalize());
+    }
+
+    private boolean matchesExistingCheckout(Path target, String owner, String repo, String branch) {
+        String remote = gitMetadata(target, "remote", "get-url", "origin");
+        String currentBranch = gitMetadata(target, "branch", "--show-current");
+        return normalizedRemote(remote).equals(normalizedRemote("https://github.com/" + owner + "/" + repo + ".git"))
+                && branch.equals(currentBranch);
+    }
+
+    private String gitMetadata(Path target, String... arguments) {
+        List<String> command = new java.util.ArrayList<>();
+        command.add("git");
+        command.add("-C");
+        command.add(target.toString());
+        command.addAll(List.of(arguments));
+        Process process = null;
+        try {
+            process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            if (!process.waitFor(10, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                if (process != null) {
+                    process.destroyForcibly();
+                }
+                return "";
+            }
+            return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+        } catch (IOException exception) {
+            return "";
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            if (process != null) {
+                process.destroyForcibly();
+            }
+            return "";
+        }
+    }
+
+    private String normalizedRemote(String remote) {
+        String value = remote == null ? "" : remote.trim();
+        if (value.endsWith("/")) {
+            value = value.substring(0, value.length() - 1);
+        }
+        if (value.endsWith(".git")) {
+            value = value.substring(0, value.length() - 4);
+        }
+        return value.toLowerCase(Locale.ROOT);
     }
 
     private Path canonicalWorkspaceRoot(Path workspaceRoot) {

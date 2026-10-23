@@ -1,5 +1,6 @@
 # Java / Maven
 backend/target/
+tests/maven-fixture/target/
 *.class
 
 # Node.js
@@ -15,10 +16,13 @@ frontend/dist/
 # Environment files and local secrets
 .env
 .env.*
-!.env.example
 **/.env
 **/.env.*
-!**/.env.example
+
+# Local Spring configuration
+**/application-local.properties
+**/application-local.yml
+**/application-local.yaml
 
 # IDE and OS files
 .idea/

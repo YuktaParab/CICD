@@ -12,7 +12,8 @@ public final class LogParser {
         for (String line : rawLog.split("\\R", -1)) {
             stateMachine.processLine(line);
             RegexExtractor.Extraction candidate = RegexExtractor.extract(line);
-            if (candidate != null && extraction == null) {
+            if (candidate != null && (extraction == null
+                    || candidate.confidence() > extraction.confidence())) {
                 extraction = RegexExtractor.addFileContext(candidate, line);
             }
         }

@@ -38,6 +38,44 @@ class LogParserTest {
     }
 
     @Test
+    void parsesMavenCannotFindSymbolCompilationError() {
+        ParsedError result = parser.parse("""
+                [INFO] --- maven-compiler-plugin:3.13.0:compile (default-compile) @ demo ---
+                [ERROR] COMPILATION ERROR :
+                [ERROR] /workspace/src/main/java/com/example/App.java:[18,9] cannot find symbol
+                [ERROR]   symbol:   variable missingValue
+                [ERROR] -> [Help 1]
+                [ERROR] BUILD FAILURE
+                """);
+
+        assertEquals(ErrorType.COMPILATION_ERROR, result.errorType());
+        assertEquals("/workspace/src/main/java/com/example/App.java", result.filePath());
+        assertEquals(18, result.lineNumber());
+        assertTrue(result.message().contains("cannot find symbol"));
+        assertEquals("COMPILING", result.stage());
+    }
+
+    @Test
+    void parsesMavenJUnitFailureSummary() {
+        ParsedError result = parser.parse("""
+                [INFO] --- maven-surefire-plugin:3.5.3:test (default-test) @ demo ---
+                [ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+                [ERROR] There are test failures.
+                [ERROR] BUILD FAILURE
+                """);
+
+        assertEquals(ErrorType.TEST_FAILURE, result.errorType());
+        assertEquals("TESTING", result.stage());
+    }
+
+    @Test
+    void preservesUnknownForBareMavenBuildFailure() {
+        ParsedError result = parser.parse("mvn test\n[ERROR] BUILD FAILURE");
+
+        assertEquals(ErrorType.UNKNOWN_ERROR, result.errorType());
+    }
+
+    @Test
     void parsesTestFailure() {
         ParsedError result = parser.parse("npm test\nFAIL src/app.test.js");
 

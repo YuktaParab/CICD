@@ -11,7 +11,8 @@ public record SelfHealingResult(
         RootCause rootCause,
         RepairPlan repairPlan,
         DockerExecutionResult verification,
-        List<SelfHealingAttempt> attempts) {
+        List<SelfHealingAttempt> attempts,
+        String publicationId) {
 
     public enum Status {
         SUCCESS,
@@ -23,5 +24,10 @@ public record SelfHealingResult(
 
     public SelfHealingResult {
         attempts = attempts == null ? List.of() : List.copyOf(attempts);
+    }
+
+    public SelfHealingResult(Status status, RootCause rootCause, RepairPlan repairPlan,
+            DockerExecutionResult verification, List<SelfHealingAttempt> attempts) {
+        this(status, rootCause, repairPlan, verification, attempts, null);
     }
 }

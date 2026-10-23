@@ -38,8 +38,9 @@ public class DockerExecutionService {
             return new DockerExecutionResult(false, -1, false, false, false, "", "",
                     "SECURITY", elapsed(started), security.reason());
         }
-        boolean build = hasScript(workingDirectory, "build");
-        boolean tests = hasScript(workingDirectory, "test");
+        boolean mavenProject = Files.isRegularFile(workingDirectory.resolve("pom.xml"));
+        boolean build = mavenProject || hasScript(workingDirectory, "build");
+        boolean tests = mavenProject || hasScript(workingDirectory, "test");
         if (!dockerManager.isDockerAvailable()) {
             return DockerExecutionResult.failure("DOCKER_STARTUP",
                     "Docker is unavailable.", elapsed(started));
@@ -47,8 +48,11 @@ public class DockerExecutionService {
 
         DockerConfig config;
         try {
-            config = new DockerConfig(workingDirectory, "node:22-alpine", timeout,
-                    "npm run build", "npm test", 1024, 1);
+            config = mavenProject
+                    ? new DockerConfig(workingDirectory, "maven:3.9-eclipse-temurin-21",
+                            timeout, "", "mvn -B -DskipTests package", "mvn -B test", 2048, 2)
+                    : new DockerConfig(workingDirectory, "node:22-alpine", timeout,
+                            "npm install --ignore-scripts", "npm run build", "npm test", 1024, 1);
         } catch (IllegalArgumentException exception) {
             return DockerExecutionResult.failure("DOCKER_STARTUP", exception.getMessage(), elapsed(started));
         }
@@ -64,7 +68,8 @@ public class DockerExecutionService {
             String stage = build ? "BUILD" : tests ? "TEST" : "DEPENDENCY_INSTALL";
             return new DockerExecutionResult(false, run.exitCode(), buildPassed, testsPassed, true,
                     run.stdout(), run.stderr(), stage, elapsed(started),
-                    "Deterministic Node verification command failed.");
+                    mavenProject ? "Deterministic Maven verification command failed."
+                            : "Deterministic Node verification command failed.");
         }
         return new DockerExecutionResult(true, 0, true, true, true,
                 run.stdout(), run.stderr(), null, elapsed(started), null);
@@ -110,7 +115,7 @@ public class DockerExecutionService {
     private boolean isTextCandidate(String name) {
         return name.endsWith(".js") || name.endsWith(".jsx") || name.endsWith(".ts")
                 || name.endsWith(".tsx") || name.endsWith(".json") || name.endsWith(".yml")
-                || name.endsWith(".yaml") || name.endsWith(".properties");
+                || name.endsWith(".yaml") || name.endsWith(".properties") || name.equals("pom.xml");
     }
 
     private long elapsed(long started) {

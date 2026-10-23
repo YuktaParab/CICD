@@ -14,7 +14,14 @@ import com.selfhealing.cicd.config.GithubProperties;
 import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
+import org.springframework.test.web.client.MockRestServiceServer;
+
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+import com.selfhealing.cicd.github.GithubSession;
 
 class GithubServiceCheckoutTest {
 
@@ -48,6 +55,79 @@ class GithubServiceCheckoutTest {
                 () -> service.checkoutRepository("owner", "repo", "main",
                         missingRoot, mock(HttpSession.class)));
         org.junit.jupiter.api.Assertions.assertFalse(Files.exists(missingRoot));
+    }
+
+    @Test
+    void reusesAnExistingCheckoutWhenIdentityAndBranchMatch() throws Exception {
+        Path ownerDirectory = Files.createDirectories(workspaceRoot.resolve("owner"));
+        Path existingTarget = Files.createDirectory(ownerDirectory.resolve("repo"));
+        runGit(existingTarget, "init");
+        runGit(existingTarget, "remote", "add", "origin", "https://github.com/owner/repo.git");
+        runGit(existingTarget, "checkout", "-b", "main");
+        RestClient.Builder clientBuilder = RestClient.builder().baseUrl("https://api.github.com");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(clientBuilder).build();
+        server.expect(requestTo("https://api.github.com/user/repos?per_page=100&sort=updated"))
+                .andRespond(withSuccess("""
+                        [{"name":"repo","owner":{"login":"owner"}}]
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api.github.com/repos/owner/repo/branches?per_page=100"))
+                .andRespond(withSuccess("[{\"name\":\"main\"}]", MediaType.APPLICATION_JSON));
+        GithubService service = new GithubService(clientBuilder.build(), new GithubProperties());
+        HttpSession session = mock(HttpSession.class);
+        org.mockito.Mockito.when(session.getAttribute(GithubSession.ACCESS_TOKEN_ATTRIBUTE))
+                .thenReturn("session-token");
+
+        GithubService.CheckoutResult result = service.checkoutRepository("owner", "repo", "main",
+                workspaceRoot, session);
+
+        assertEquals(existingTarget.toRealPath(), result.workingDirectory());
+        assertTrue(Files.isDirectory(existingTarget));
+        server.verify();
+    }
+
+    @Test
+    void rejectsExistingCheckoutWhenIdentityDoesNotMatch() throws Exception {
+        Path ownerDirectory = Files.createDirectories(workspaceRoot.resolve("owner"));
+        Path existingTarget = Files.createDirectory(ownerDirectory.resolve("repo"));
+        runGit(existingTarget, "init");
+        runGit(existingTarget, "remote", "add", "origin", "https://github.com/owner/other.git");
+        runGit(existingTarget, "checkout", "-b", "main");
+        GithubService service = authenticatedServiceWithRepositoryAndBranch();
+
+        GithubService.GithubCheckoutException exception = assertThrows(
+                GithubService.GithubCheckoutException.class,
+                () -> service.checkoutRepository("owner", "repo", "main", workspaceRoot, session()));
+
+        assertTrue(exception.getMessage().contains("different checkout"));
+    }
+
+    private GithubService authenticatedServiceWithRepositoryAndBranch() {
+        RestClient.Builder clientBuilder = RestClient.builder().baseUrl("https://api.github.com");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(clientBuilder).build();
+        server.expect(requestTo("https://api.github.com/user/repos?per_page=100&sort=updated"))
+                .andRespond(withSuccess("[{\"name\":\"repo\",\"owner\":{\"login\":\"owner\"}}]", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api.github.com/repos/owner/repo/branches?per_page=100"))
+                .andRespond(withSuccess("[{\"name\":\"main\"}]", MediaType.APPLICATION_JSON));
+        return new GithubService(clientBuilder.build(), new GithubProperties());
+    }
+
+    private HttpSession session() {
+        HttpSession session = mock(HttpSession.class);
+        org.mockito.Mockito.when(session.getAttribute(GithubSession.ACCESS_TOKEN_ATTRIBUTE))
+                .thenReturn("session-token");
+        return session;
+    }
+
+    private void runGit(Path directory, String... arguments) throws Exception {
+        java.util.List<String> command = new java.util.ArrayList<>();
+        command.add("git");
+        command.add("-C");
+        command.add(directory.toString());
+        command.addAll(java.util.List.of(arguments));
+        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS),
+                "git command timed out");
+        assertEquals(0, process.exitValue(), new String(process.getInputStream().readAllBytes()));
     }
 
     @Test

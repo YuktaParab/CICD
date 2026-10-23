@@ -17,10 +17,11 @@ public final class PatchParser {
             throw new PatchValidationException("LLM response is empty.");
         }
         try {
-            JsonNode root = OBJECT_MAPPER.readTree(json);
+            JsonNode root = OBJECT_MAPPER.readTree(normalizeJson(json));
             if (root == null || !root.isObject()) {
                 throw new PatchValidationException("LLM response must be a JSON object.");
             }
+
             boolean success = requiredBoolean(root, "success");
             RepairStrategy strategy = parseStrategy(root);
             String summary = requiredText(root, "summary");
@@ -34,6 +35,25 @@ public final class PatchParser {
         } catch (Exception exception) {
             throw new PatchValidationException("LLM response was not valid JSON.", exception);
         }
+    }
+
+    private String normalizeJson(String response) {
+        String normalized = response.strip();
+        if (normalized.startsWith("\uFEFF")) {
+            normalized = normalized.substring(1).stripLeading();
+        }
+        if (!normalized.startsWith("```") || !normalized.endsWith("```")) {
+            return normalized;
+        }
+        int firstLineEnd = normalized.indexOf('\n');
+        if (firstLineEnd < 0) {
+            throw new PatchValidationException("LLM response code fence is empty.");
+        }
+        String language = normalized.substring(3, firstLineEnd).trim();
+        if (!language.isEmpty() && !"json".equalsIgnoreCase(language)) {
+            throw new PatchValidationException("LLM response must use a JSON code fence.");
+        }
+        return normalized.substring(firstLineEnd + 1, normalized.length() - 3).strip();
     }
 
     public static void validateFilePath(String filePath) {

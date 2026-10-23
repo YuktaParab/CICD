@@ -72,7 +72,9 @@ public class DockerManager {
 
     private List<String> command(DockerConfig config, String containerName, boolean runBuild, boolean runTests) {
         List<String> steps = new ArrayList<>();
-        steps.add("npm install --ignore-scripts");
+        if (config.dependencyCommand() != null && !config.dependencyCommand().isBlank()) {
+            steps.add(config.dependencyCommand());
+        }
         if (runBuild) {
             steps.add(config.buildCommand());
         }

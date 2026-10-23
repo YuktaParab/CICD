@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.GetMapping;
 
 @RestController
 @RequestMapping("/api/repair")
@@ -27,6 +28,11 @@ public class RepairController {
         this.repairPlanner = repairPlanner;
         this.promptBuilder = promptBuilder;
         this.llmService = llmService;
+    }
+
+    @GetMapping("/status")
+    public LLMService.ConfigurationStatus status() {
+        return llmService.configurationStatus();
     }
 
     @PostMapping("/plan")

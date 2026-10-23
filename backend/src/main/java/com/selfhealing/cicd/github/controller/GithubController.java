@@ -34,12 +34,16 @@ public class GithubController {
     private static final Logger LOGGER = LoggerFactory.getLogger(GithubController.class);
 
     private final GithubService githubService;
+    private final com.selfhealing.cicd.github.service.GithubPublicationService publicationService;
     private final GithubProperties properties;
     private final Path workspaceRoot;
 
-    public GithubController(GithubService githubService, GithubProperties properties,
+    public GithubController(GithubService githubService,
+            com.selfhealing.cicd.github.service.GithubPublicationService publicationService,
+            GithubProperties properties,
             @org.springframework.beans.factory.annotation.Value("${self-healing.workspace-root:}") String workspaceRoot) {
         this.githubService = githubService;
+        this.publicationService = publicationService;
         this.properties = properties;
         this.workspaceRoot = workspaceRoot == null || workspaceRoot.isBlank() ? null : Path.of(workspaceRoot);
     }
@@ -119,8 +123,21 @@ public class GithubController {
         return new GithubCheckoutResponse(result.repository(), result.branch(), result.workingDirectory());
     }
 
+    @PostMapping("/publish")
+    public com.selfhealing.cicd.github.service.GithubPublicationService.PublicationResult publish(
+            @RequestBody com.selfhealing.cicd.github.service.GithubPublicationService.PublicationRequest request,
+            HttpSession session) {
+        return publicationService.publish(request, session);
+    }
+
     @ExceptionHandler(GithubService.GithubCheckoutException.class)
     ResponseEntity<Map<String, String>> checkoutFailure(GithubService.GithubCheckoutException exception) {
+        return ResponseEntity.badRequest().body(Map.of("error", exception.getMessage()));
+    }
+
+    @ExceptionHandler(com.selfhealing.cicd.github.service.GithubPublicationService.GithubPublicationException.class)
+    ResponseEntity<Map<String, String>> publicationFailure(
+            com.selfhealing.cicd.github.service.GithubPublicationService.GithubPublicationException exception) {
         return ResponseEntity.badRequest().body(Map.of("error", exception.getMessage()));
     }
 

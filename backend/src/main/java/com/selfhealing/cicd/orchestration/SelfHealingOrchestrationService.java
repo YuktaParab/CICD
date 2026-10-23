@@ -23,6 +23,7 @@ import com.selfhealing.cicd.repair.PatchApplier;
 import com.selfhealing.cicd.repair.PatchProposal;
 import com.selfhealing.cicd.repair.RepairPlan;
 import com.selfhealing.cicd.repair.RepairPlanner;
+import com.selfhealing.cicd.github.service.VerifiedRepairRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -37,6 +38,7 @@ public class SelfHealingOrchestrationService {
     private final LLMService llmService;
     private final DockerExecutionService dockerExecutionService;
     private final PatchApplier patchApplier;
+    private final VerifiedRepairRegistry verifiedRepairRegistry;
     private final int maxAttempts;
 
     @Autowired
@@ -47,7 +49,7 @@ public class SelfHealingOrchestrationService {
             DockerExecutionService dockerExecutionService,
             @Value("${self-healing.max-attempts:3}") int maxAttempts) {
         this(new LogParser(), new RootCauseEngine(), repairPlanner, promptBuilder, llmService,
-                dockerExecutionService, new PatchApplier(), maxAttempts);
+                dockerExecutionService, new PatchApplier(), new VerifiedRepairRegistry(), maxAttempts);
     }
 
     SelfHealingOrchestrationService(
@@ -58,6 +60,7 @@ public class SelfHealingOrchestrationService {
             LLMService llmService,
             DockerExecutionService dockerExecutionService,
             PatchApplier patchApplier,
+            VerifiedRepairRegistry verifiedRepairRegistry,
             int maxAttempts) {
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("maxAttempts must be at least 1.");
@@ -69,7 +72,21 @@ public class SelfHealingOrchestrationService {
         this.llmService = llmService;
         this.dockerExecutionService = dockerExecutionService;
         this.patchApplier = patchApplier;
+        this.verifiedRepairRegistry = verifiedRepairRegistry;
         this.maxAttempts = maxAttempts;
+    }
+
+    SelfHealingOrchestrationService(
+            LogParser logParser,
+            RootCauseEngine rootCauseEngine,
+            RepairPlanner repairPlanner,
+            RepairPromptBuilder promptBuilder,
+            LLMService llmService,
+            DockerExecutionService dockerExecutionService,
+            PatchApplier patchApplier,
+            int maxAttempts) {
+        this(logParser, rootCauseEngine, repairPlanner, promptBuilder, llmService,
+                dockerExecutionService, patchApplier, new VerifiedRepairRegistry(), maxAttempts);
     }
 
     public SelfHealingResult heal(SelfHealingRequest request) {
@@ -127,7 +144,9 @@ public class SelfHealingOrchestrationService {
                             lastVerification, attempts);
                 }
 
+                PatchApplier.FileSnapshot originalSnapshot;
                 try {
+                    originalSnapshot = patchApplier.snapshot(request.workingDirectory(), proposal.filePath());
                     validateProposal(proposal, repairPlan);
                     patchApplier.apply(proposal, isolatedDirectory);
                 } catch (PatchParser.PatchValidationException
@@ -140,10 +159,27 @@ public class SelfHealingOrchestrationService {
 
                 lastVerification = dockerExecutionService.verify(isolatedDirectory);
                 if (lastVerification.success()) {
+                    try {
+                        patchApplier.applyIfUnchanged(proposal, request.workingDirectory(), originalSnapshot);
+                    } catch (PatchApplier.PatchApplicationException exception) {
+                        attempts.add(new SelfHealingAttempt(attemptNumber, "REPAIR_FAILED", rootCause,
+                                repairPlan, proposal, lastVerification, message(exception)));
+                        return result(SelfHealingResult.Status.REPAIR_FAILED, rootCause, repairPlan,
+                                lastVerification, attempts);
+                    }
+                    String publicationId = verifiedRepairRegistry.register(request.repository(),
+                            request.workingDirectory(), proposal.filePath(), proposal.replacementContent());
+                    if (publicationId == null) {
+                        attempts.add(new SelfHealingAttempt(attemptNumber, "REPAIR_FAILED", rootCause,
+                                repairPlan, proposal, lastVerification,
+                                "Verified patch was written but could not be registered for publication."));
+                        return result(SelfHealingResult.Status.REPAIR_FAILED, rootCause, repairPlan,
+                                lastVerification, attempts);
+                    }
                     attempts.add(new SelfHealingAttempt(attemptNumber, "SUCCESS", rootCause, repairPlan,
                             proposal, lastVerification, null));
-                    return result(SelfHealingResult.Status.SUCCESS, rootCause, repairPlan,
-                            lastVerification, attempts);
+                    return new SelfHealingResult(SelfHealingResult.Status.SUCCESS, rootCause, repairPlan,
+                            lastVerification, attempts, publicationId);
                 }
 
                 currentLog = verificationLog(lastVerification);

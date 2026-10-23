@@ -24,7 +24,8 @@ public final class LogStateMachine {
         } else if (value.contains("tsc") || value.contains("javac") || value.contains("compile")
                 || value.contains("compiling")) {
             transition(State.COMPILING);
-        } else if (value.contains("npm run build") || value.matches(".*\\bbuild(ing)?\\b.*")) {
+        } else if (!value.contains("build failure")
+                && (value.contains("npm run build") || value.matches(".*\\bbuild(ing)?\\b.*"))) {
             transition(State.BUILDING);
         }
 

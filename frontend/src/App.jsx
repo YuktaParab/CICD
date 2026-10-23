@@ -3,7 +3,12 @@ import { useEffect, useMemo, useState } from 'react'
 const request = async (url, options = {}) => {
   const response = await fetch(url, { credentials: 'include', ...options })
   const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.error || 'Request failed')
+  if (!response.ok) {
+    const requestError = new Error(data.error || 'Request failed')
+    requestError.status = response.status
+    requestError.data = data
+    throw requestError
+  }
   return data
 }
 
@@ -65,6 +70,8 @@ function App() {
     setSelectedRepository(repository)
     setSelectedBranch('')
     setBranches([])
+    setWorkingDirectory('')
+    setRepairResult(null)
     setError('')
     setBranchesLoading(true)
     try {
@@ -126,7 +133,12 @@ function App() {
       })
       setRepairResult(result)
     } catch (requestError) {
-      setError(requestError.message)
+      if (requestError.data?.status && requestError.data.attempts) {
+        setRepairResult(requestError.data)
+        setError('')
+      } else {
+        setError(requestError.message)
+      }
     } finally {
       setRepairLoading(false)
     }
@@ -160,7 +172,8 @@ function App() {
           {selectedRepository && selectedBranch && (
             <>
               <div className="hero-actions">
-                <button type="button" className="primary-button" onClick={checkoutRepository} disabled={checkoutLoading}>
+                <button type="button" className="primary-button" onClick={checkoutRepository}
+                  disabled={checkoutLoading || Boolean(workingDirectory)}>
                   {checkoutLoading ? 'Checking out...' : workingDirectory ? 'Repository checked out ✓' : 'Checkout repository →'}
                 </button>
               </div>
@@ -181,7 +194,18 @@ function App() {
                   <strong>Status: {repairResult.status}</strong>
                   {repairResult.rootCause && <p>Root cause: {repairResult.rootCause.rootCause} ({Math.round((repairResult.rootCause.confidence || 0) * 100)}% confidence)</p>}
                   {repairResult.repairPlan && <p>Strategy: {repairResult.repairPlan.repairStrategy}</p>}
-                  {repairResult.verification && <p>Verification: {repairResult.verification.success ? 'passed' : 'failed'}{repairResult.verification.failureReason ? ` — ${repairResult.verification.failureReason}` : ''}</p>}
+                  {repairResult.attempts?.length > 0 && (() => {
+                    const latestAttempt = repairResult.attempts[repairResult.attempts.length - 1]
+                    const patchStatus = latestAttempt.patchProposal?.success ? 'generated and applied' : 'not applied'
+                    return <p>Patch: {patchStatus}{latestAttempt.failureReason ? ` — ${latestAttempt.failureReason}` : ''}</p>
+                  })()}
+                  {repairResult.verification && (
+                    <p>
+                      Docker verification: {repairResult.verification.success ? 'passed' : 'failed'}
+                      {` (exit ${repairResult.verification.exitCode}, stage ${repairResult.verification.failureStage || 'complete'})`}
+                      {repairResult.verification.failureReason ? ` — ${repairResult.verification.failureReason}` : ''}
+                    </p>
+                  )}
                   <p>Attempts: {repairResult.attempts?.length || 0}</p>
                   {repairResult.attempts?.map((attempt) => (
                     <div key={attempt.attemptNumber}>
@@ -241,7 +265,12 @@ function App() {
               {branchesLoading ? <div className="empty-state">Loading branches...</div> : branches.length === 0 ? (
                 <div className="empty-state">No branches available for this repository.</div>
               ) : (
-                <select value={selectedBranch} onChange={(event) => setSelectedBranch(event.target.value)} aria-label="Select branch">
+                <select value={selectedBranch} onChange={(event) => {
+                  setSelectedBranch(event.target.value)
+                  setWorkingDirectory('')
+                  setRepairResult(null)
+                  setError('')
+                }} aria-label="Select branch">
                   <option value="">Select branch</option>
                   {branches.map((branch) => <option key={branch.name} value={branch.name}>{branch.name}</option>)}
                 </select>

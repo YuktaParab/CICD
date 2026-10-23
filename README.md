@@ -48,16 +48,31 @@ Create an OAuth App in GitHub under **Settings → Developer settings → OAuth 
 - **Homepage URL:** `http://localhost:5173`
 - **Authorization callback URL:** `http://localhost:8080/api/github/callback`
 
-Set these environment variables before starting the backend:
+The client secret and access token stay on the backend. The frontend receives only connection status and repository/branch metadata. Do not commit these values or place them in frontend files.
+
+## Configure backend secrets locally
+
+The backend reads GitHub OAuth and OpenRouter settings from your local, ignored [`backend/.env`](backend/.env) file through Spring Boot. Never commit that file or place credentials in frontend files.
+The non-secret `GET /api/repair/status` endpoint reports only whether the OpenRouter API key and model are configured; it never returns their values.
+
+For a clone, create `backend\.env` in PowerShell and fill in your own values:
 
 ```powershell
-$env:GITHUB_CLIENT_ID = "your-oauth-app-client-id"
-$env:GITHUB_CLIENT_SECRET = "your-oauth-app-client-secret"
-$env:GITHUB_REDIRECT_URI = "http://localhost:8080/api/github/callback"
-$env:GITHUB_FRONTEND_URL = "http://localhost:5173"
+@"
+OPENROUTER_API_KEY=
+OPENROUTER_MODEL=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+GITHUB_REDIRECT_URI=http://localhost:8080/api/github/callback
+GITHUB_FRONTEND_URL=http://localhost:5173
+SELF_HEALING_WORKSPACE_ROOT=D:/CI-CD-Workspace
+"@ | Set-Content -Path backend\.env
+
+# Edit backend\.env, then start from the repository root:
+mvn -f backend\pom.xml spring-boot:run
 ```
 
-The client secret and access token stay on the backend. The frontend receives only connection status and repository/branch metadata. Do not commit these values or place them in frontend files.
+Spring Boot is configured to load `backend/.env` when Maven is started from the repository root or from `backend`; no `$env:` exports are required. The root `.gitignore` excludes `.env` files. Never use `VITE_` variables for backend credentials: Vite variables are frontend-visible.
 
 ## Run the frontend
 
@@ -92,8 +107,10 @@ cd ..\frontend
 npm run build
 ```
 
-## Milestone 1 scope
+## Current implementation scope
 
-Included: project structure, Spring Boot health API, backend test, React/Vite foundation page, backend connectivity indicator, and a minimal Node.js demo app.
+Included: GitHub OAuth and repository checkout, log parsing and failure classification, root-cause analysis, repair planning, OpenRouter patch generation, isolated patch application, Docker verification, bounded retries, and the React repair workspace.
 
-Not included yet: GitHub OAuth, LLM integration, CI repair orchestration, Docker verification, PostgreSQL, retry logic, root cause analysis, repair planning, or GitHub pull request creation.
+The verifier supports Node.js projects with `package.json` and Java/Maven projects with `pom.xml`. Node verification uses `npm install --ignore-scripts`, `npm run build`, and `npm test`. Maven verification uses `mvn -B -DskipTests package` and `mvn -B test` in a Java 21 Maven container. Docker networking remains disabled, so dependencies must already be available through the project's checkout/container cache for offline verification.
+
+Verified repairs are written back to the unchanged checked-out target file locally. An explicit, approval-gated GitHub publication endpoint can create a dedicated branch, commit only the verified file through the GitHub Git API, and open a pull request; publication is never automatic and was not performed by the local repair workflow.

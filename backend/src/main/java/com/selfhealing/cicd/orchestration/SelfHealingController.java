@@ -40,7 +40,7 @@ public class SelfHealingController {
             return badRequest("Invalid self-healing request.");
         }
 
-        Path allowedDirectory = allowedDirectory(request.workingDirectory());
+        Path allowedDirectory = allowedDirectory(request.workingDirectory(), request.repository());
         if (allowedDirectory == null) {
             return badRequest("Working directory is not allowed.");
         }
@@ -77,7 +77,7 @@ public class SelfHealingController {
                 && request.workingDirectory() != null;
     }
 
-    private Path allowedDirectory(Path requestedDirectory) {
+    private Path allowedDirectory(Path requestedDirectory, String repository) {
         if (!hasText(workspaceRoot) || requestedDirectory == null) {
             return null;
         }
@@ -91,7 +91,13 @@ public class SelfHealingController {
                     || !canonicalDirectory.startsWith(configuredRoot)) {
                 return null;
             }
-            return canonicalDirectory;
+            String[] repositoryParts = repository.split("/", -1);
+            if (repositoryParts.length != 2) {
+                return null;
+            }
+            Path expectedDirectory = configuredRoot.resolve(repositoryParts[0])
+                    .resolve(repositoryParts[1]).normalize().toRealPath();
+            return canonicalDirectory.equals(expectedDirectory) ? canonicalDirectory : null;
         } catch (IOException | InvalidPathException exception) {
             return null;
         }

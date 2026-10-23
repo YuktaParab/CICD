@@ -6,6 +6,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import com.selfhealing.cicd.ai.LLMService;
@@ -27,7 +28,7 @@ class SelfHealingOrchestrationServiceTest {
     Path workingDirectory;
 
     @Test
-    void succeedsAfterApplyingPatchAndVerifying() {
+    void succeedsAfterApplyingPatchAndVerifying() throws Exception {
         SelfHealingFixtures fixtures = fixtures(1);
         when(fixtures.llm.propose(any())).thenReturn(fixtures.proposal);
         when(fixtures.docker.verify(any())).thenReturn(success());
@@ -36,6 +37,8 @@ class SelfHealingOrchestrationServiceTest {
 
         assertEquals(SelfHealingResult.Status.SUCCESS, result.status());
         assertEquals(1, result.attempts().size());
+        org.junit.jupiter.api.Assertions.assertNotNull(result.publicationId());
+        assertEquals("fixed", Files.readString(workingDirectory.resolve("src/app.js")));
         verify(fixtures.docker).verify(any());
     }
 
