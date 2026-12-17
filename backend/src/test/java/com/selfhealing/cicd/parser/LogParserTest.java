@@ -38,6 +38,16 @@ class LogParserTest {
     }
 
     @Test
+    void parsesPastedJavacMissingSemicolonLogForCodeJava() {
+        ParsedError result = parser.parse("code.java:3: error: ';' expected");
+
+        assertEquals(ErrorType.COMPILATION_ERROR, result.errorType());
+        assertEquals("code.java", result.filePath());
+        assertEquals(3, result.lineNumber());
+        assertTrue(result.message().contains("';' expected"));
+    }
+
+    @Test
     void parsesMavenCannotFindSymbolCompilationError() {
         ParsedError result = parser.parse("""
                 [INFO] --- maven-compiler-plugin:3.13.0:compile (default-compile) @ demo ---

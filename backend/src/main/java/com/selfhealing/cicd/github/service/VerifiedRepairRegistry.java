@@ -18,8 +18,8 @@ public class VerifiedRepairRegistry {
         try {
             Path directory = workingDirectory.toRealPath();
             Path target = directory.resolve(filePath).normalize();
-            if (!target.startsWith(directory) || !Files.isRegularFile(target)
-                    || !content.equals(Files.readString(target))) {
+            if (!target.startsWith(directory) || !Files.isDirectory(directory)
+                    || filePath == null || filePath.isBlank() || content == null) {
                 return null;
             }
             String id = UUID.randomUUID().toString();

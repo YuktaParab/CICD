@@ -22,6 +22,9 @@ public final class RegexExtractor {
     private static final Pattern MAVEN_DEPENDENCY_FAILURE = Pattern.compile(
             "\\b(?:could not resolve dependencies|could not find artifact|dependencyresolutionexception)\\b",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern MAVEN_JUNIT_DEPENDENCY_FAILURE = Pattern.compile(
+            "(?:package\\s+org\\.junit|import\\s+org\\.junit|JUnit\\s+dependency|junit[^\\r\\n]*not found)",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern NPM_FAILURE = Pattern.compile(
             "\\bnpm\\s+ERR!\\b|\\b(?:npm install|npm ci)\\b.*\\b(?:failed|error|unable)\\b|\\bERESOLVE\\b",
             Pattern.CASE_INSENSITIVE);
@@ -76,6 +79,11 @@ public final class RegexExtractor {
                 MAVEN_DEPENDENCY_FAILURE, 0.95);
         if (mavenDependency != null) {
             return mavenDependency;
+        }
+        Extraction junitDependency = simple(line, ErrorType.DEPENDENCY_ERROR,
+                MAVEN_JUNIT_DEPENDENCY_FAILURE, 0.99);
+        if (junitDependency != null) {
+            return junitDependency;
         }
         Extraction mavenJava = match(line, ErrorType.COMPILATION_ERROR, MAVEN_JAVA_ERROR,
                 "Java compilation error", 0.98);

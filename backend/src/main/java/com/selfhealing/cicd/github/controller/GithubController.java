@@ -120,7 +120,8 @@ public class GithubController {
         }
         GithubService.CheckoutResult result = githubService.checkoutRepository(owner, repo,
                 request.branch(), workspaceRoot, session);
-        return new GithubCheckoutResponse(result.repository(), result.branch(), result.workingDirectory());
+        return new GithubCheckoutResponse(
+                result.repository(), result.branch(), result.commitSha(), result.workingDirectory());
     }
 
     @PostMapping("/publish")
@@ -169,6 +170,6 @@ public class GithubController {
     public record CheckoutRequest(String branch) {
     }
 
-    public record GithubCheckoutResponse(String repository, String branch, Path workingDirectory) {
+    public record GithubCheckoutResponse(String repository, String branch, String commitSha, Path workingDirectory) {
     }
 }

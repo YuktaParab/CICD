@@ -1,5 +1,6 @@
 package com.selfhealing.cicd.repair;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -23,6 +24,7 @@ class RepairControllerTest {
         assertTrue(status.apiKeyConfigured());
         assertTrue(status.modelConfigured());
         assertTrue(status.ready());
+        assertEquals("configured-model", status.selectedModel());
         assertFalse(status.toString().contains("secret-key"));
     }
 

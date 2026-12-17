@@ -33,6 +33,9 @@ public final class PatchApplier {
         if (expected == null) {
             throw new PatchApplicationException("An original patch snapshot is required.");
         }
+        if (!expected.exists()) {
+            throw new PatchApplicationException("Patch target must exist in the repository.");
+        }
         Path target = resolveTarget(workingDirectory, proposal == null ? null : proposal.filePath());
         try {
             boolean exists = Files.exists(target);

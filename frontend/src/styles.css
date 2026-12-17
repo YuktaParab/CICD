@@ -63,6 +63,9 @@ h2 { margin: 0; color: #e8f0fb; font-size: 18px; }
 .empty-state, .notice { margin-top: 14px; padding: 14px 16px; border-radius: 7px; color: #93a4bc; background: #101a2b; font-size: 13px; }
 .notice.error { color: #ffabb8; border: 1px solid #693143; background: #291522; }
 .notice.success { color: #9ee8b9; border: 1px solid #2c6349; background: #11291f; }
+.notice .attempt { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(147, 164, 188, 0.2); display: grid; gap: 4px; }
+.notice pre.output { margin: 6px 0 0; padding: 10px; max-height: 320px; overflow: auto; border-radius: 6px; background: rgba(0, 0, 0, 0.3); color: #d6e2f2; font-size: 12px; white-space: pre; }
+.notice details summary { cursor: pointer; margin-top: 4px; }
 .selection-summary { display: flex; align-items: center; gap: 28px; margin-top: 27px; padding: 18px; }
 .selection-summary div { display: grid; gap: 6px; flex: 1; }
 .selection-summary .secondary-button { white-space: nowrap; }

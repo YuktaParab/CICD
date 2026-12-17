@@ -39,7 +39,18 @@ class DockerConfigTest {
 
         assertEquals("maven:3.9-eclipse-temurin-21", config.image());
         assertEquals("", config.dependencyCommand());
-        assertEquals("mvn -B -DskipTests package", config.buildCommand());
-        assertEquals("mvn -B test", config.testCommand());
+        assertEquals("mvn -o -B -DskipTests package", config.buildCommand());
+        assertEquals("mvn -o -B test", config.testCommand());
+    }
+
+    @Test
+    void providesGradleDefaultsWithSystemGradle() {
+        DockerConfig config = DockerConfig.gradleDefaults(workingDirectory, Duration.ofMinutes(5));
+
+        assertEquals(DockerConfig.GRADLE_IMAGE, config.image());
+        assertEquals("gradle --no-daemon classes", config.buildCommand());
+        assertEquals("gradle --no-daemon test", config.testCommand());
+        assertEquals(2048, config.memoryMb());
+        assertEquals(2, config.cpus());
     }
 }

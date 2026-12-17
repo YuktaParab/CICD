@@ -130,10 +130,15 @@ public class GithubService {
                 .anyMatch(repository -> repository.owner() != null
                         && owner.equals(repository.owner().login())
                         && repo.equals(repository.name()));
-        if (!repositoryAccessible || getBranches(owner, repo, session).stream()
-                .noneMatch(candidate -> branch.equals(candidate.name()))) {
+        GithubBranch selectedBranch = getBranches(owner, repo, session).stream()
+                .filter(candidate -> branch.equals(candidate.name()))
+                .findFirst()
+                .orElse(null);
+        if (!repositoryAccessible || selectedBranch == null
+                || selectedBranch.commit() == null || !hasText(selectedBranch.commit().sha())) {
             throw new GithubCheckoutException("Repository or branch is not available.");
         }
+        String expectedCommitSha = selectedBranch.commit().sha();
 
         Path target;
         try {
@@ -157,7 +162,21 @@ public class GithubService {
                             "Repository workspace is already in use by a different checkout. "
                                     + "Choose another workspace root; the existing repository was not changed.");
                 }
-                return new CheckoutResult(owner + "/" + repo, branch, canonicalTarget);
+                String actualCommitSha = gitMetadata(canonicalTarget, "rev-parse", "HEAD");
+                if (!expectedCommitSha.equals(actualCommitSha)) {
+                    throw new GithubCheckoutException("Checkout/source mismatch: the existing "
+                            + owner + "/" + repo + " checkout is at commit " + actualCommitSha
+                            + " but branch " + branch + " points to " + expectedCommitSha
+                            + ". Preserve its changes and use a clean workspace for this branch.");
+                }
+                String changes = gitMetadata(canonicalTarget, "status", "--porcelain",
+                        "--untracked-files=all", "--ignored=traditional");
+                if (!changes.isBlank()) {
+                    throw new GithubCheckoutException("Checkout/source mismatch: the existing "
+                            + owner + "/" + repo + " workspace contains uncommitted changes. "
+                            + "Preserve them and use a clean workspace before verification.");
+                }
+                return new CheckoutResult(owner + "/" + repo, branch, actualCommitSha, canonicalTarget);
             }
         } catch (GithubCheckoutException exception) {
             throw exception;
@@ -167,7 +186,15 @@ public class GithubService {
 
         ensureGitAvailable();
         runGitClone(owner, repo, branch, target, token);
-        return new CheckoutResult(owner + "/" + repo, branch, target.toAbsolutePath().normalize());
+        String actualCommitSha = gitMetadata(target, "rev-parse", "HEAD");
+        if (!expectedCommitSha.equals(actualCommitSha)) {
+            deleteCheckoutTarget(target);
+            throw new GithubCheckoutException("Checkout/source mismatch: branch " + branch
+                    + " moved during checkout. Expected commit " + expectedCommitSha
+                    + " but cloned " + actualCommitSha + ".");
+        }
+        return new CheckoutResult(owner + "/" + repo, branch, actualCommitSha,
+                target.toAbsolutePath().normalize());
     }
 
     private boolean matchesExistingCheckout(Path target, String owner, String repo, String branch) {
@@ -418,7 +445,7 @@ public class GithubService {
     private record GithubTokenRequest(String clientId, String clientSecret, String code, String redirectUri) {
     }
 
-    public record CheckoutResult(String repository, String branch, Path workingDirectory) {
+    public record CheckoutResult(String repository, String branch, String commitSha, Path workingDirectory) {
     }
 
     private record GithubTokenResponse(@com.fasterxml.jackson.annotation.JsonProperty("access_token") String accessToken) {

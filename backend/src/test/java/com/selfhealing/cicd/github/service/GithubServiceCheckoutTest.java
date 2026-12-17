@@ -64,6 +64,9 @@ class GithubServiceCheckoutTest {
         runGit(existingTarget, "init");
         runGit(existingTarget, "remote", "add", "origin", "https://github.com/owner/repo.git");
         runGit(existingTarget, "checkout", "-b", "main");
+        Files.writeString(existingTarget.resolve("README.md"), "fixture");
+        commit(existingTarget);
+        String commitSha = gitOutput(existingTarget, "rev-parse", "HEAD");
         RestClient.Builder clientBuilder = RestClient.builder().baseUrl("https://api.github.com");
         MockRestServiceServer server = MockRestServiceServer.bindTo(clientBuilder).build();
         server.expect(requestTo("https://api.github.com/user/repos?per_page=100&sort=updated"))
@@ -71,7 +74,7 @@ class GithubServiceCheckoutTest {
                         [{"name":"repo","owner":{"login":"owner"}}]
                         """, MediaType.APPLICATION_JSON));
         server.expect(requestTo("https://api.github.com/repos/owner/repo/branches?per_page=100"))
-                .andRespond(withSuccess("[{\"name\":\"main\"}]", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(branchResponse(commitSha), MediaType.APPLICATION_JSON));
         GithubService service = new GithubService(clientBuilder.build(), new GithubProperties());
         HttpSession session = mock(HttpSession.class);
         org.mockito.Mockito.when(session.getAttribute(GithubSession.ACCESS_TOKEN_ATTRIBUTE))
@@ -81,8 +84,54 @@ class GithubServiceCheckoutTest {
                 workspaceRoot, session);
 
         assertEquals(existingTarget.toRealPath(), result.workingDirectory());
+        assertEquals(commitSha, result.commitSha());
         assertTrue(Files.isDirectory(existingTarget));
         server.verify();
+    }
+
+    @Test
+    void rejectsExistingCheckoutWithUncommittedChangesWithoutChangingIt() throws Exception {
+        Path ownerDirectory = Files.createDirectories(workspaceRoot.resolve("owner"));
+        Path existingTarget = Files.createDirectory(ownerDirectory.resolve("repo"));
+        runGit(existingTarget, "init");
+        runGit(existingTarget, "remote", "add", "origin", "https://github.com/owner/repo.git");
+        runGit(existingTarget, "checkout", "-b", "main");
+        Files.writeString(existingTarget.resolve("README.md"), "original");
+        commit(existingTarget);
+        Files.writeString(existingTarget.resolve("README.md"), "kept user change");
+        String commitSha = gitOutput(existingTarget, "rev-parse", "HEAD");
+        RestClient.Builder clientBuilder = RestClient.builder().baseUrl("https://api.github.com");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(clientBuilder).build();
+        server.expect(requestTo("https://api.github.com/user/repos?per_page=100&sort=updated"))
+                .andRespond(withSuccess("[{\"name\":\"repo\",\"owner\":{\"login\":\"owner\"}}]", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api.github.com/repos/owner/repo/branches?per_page=100"))
+                .andRespond(withSuccess(branchResponse(commitSha), MediaType.APPLICATION_JSON));
+        GithubService service = new GithubService(clientBuilder.build(), new GithubProperties());
+
+        GithubService.GithubCheckoutException exception = assertThrows(
+                GithubService.GithubCheckoutException.class,
+                () -> service.checkoutRepository("owner", "repo", "main", workspaceRoot, session()));
+
+        assertTrue(exception.getMessage().contains("uncommitted changes"));
+        assertEquals("kept user change", Files.readString(existingTarget.resolve("README.md")));
+    }
+
+    @Test
+    void rejectsExistingCheckoutWhenSelectedBranchIsDifferent() throws Exception {
+        Path ownerDirectory = Files.createDirectories(workspaceRoot.resolve("owner"));
+        Path existingTarget = Files.createDirectory(ownerDirectory.resolve("repo"));
+        runGit(existingTarget, "init");
+        runGit(existingTarget, "remote", "add", "origin", "https://github.com/owner/repo.git");
+        runGit(existingTarget, "checkout", "-b", "other");
+        Files.writeString(existingTarget.resolve("README.md"), "fixture");
+        commit(existingTarget);
+        GithubService service = authenticatedServiceWithRepositoryAndBranch();
+
+        GithubService.GithubCheckoutException exception = assertThrows(
+                GithubService.GithubCheckoutException.class,
+                () -> service.checkoutRepository("owner", "repo", "main", workspaceRoot, session()));
+
+        assertTrue(exception.getMessage().contains("different checkout"));
     }
 
     @Test
@@ -107,8 +156,12 @@ class GithubServiceCheckoutTest {
         server.expect(requestTo("https://api.github.com/user/repos?per_page=100&sort=updated"))
                 .andRespond(withSuccess("[{\"name\":\"repo\",\"owner\":{\"login\":\"owner\"}}]", MediaType.APPLICATION_JSON));
         server.expect(requestTo("https://api.github.com/repos/owner/repo/branches?per_page=100"))
-                .andRespond(withSuccess("[{\"name\":\"main\"}]", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(branchResponse("a".repeat(40)), MediaType.APPLICATION_JSON));
         return new GithubService(clientBuilder.build(), new GithubProperties());
+    }
+
+    private String branchResponse(String sha) {
+        return "[{\"name\":\"main\",\"commit\":{\"sha\":\"" + sha + "\"}}]";
     }
 
     private HttpSession session() {
@@ -128,6 +181,25 @@ class GithubServiceCheckoutTest {
         assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS),
                 "git command timed out");
         assertEquals(0, process.exitValue(), new String(process.getInputStream().readAllBytes()));
+    }
+
+    private void commit(Path directory) throws Exception {
+        runGit(directory, "add", ".");
+        runGit(directory, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                "commit", "-m", "fixture");
+    }
+
+    private String gitOutput(Path directory, String... arguments) throws Exception {
+        java.util.List<String> command = new java.util.ArrayList<>();
+        command.add("git");
+        command.add("-C");
+        command.add(directory.toString());
+        command.addAll(java.util.List.of(arguments));
+        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "git command timed out");
+        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(0, process.exitValue(), output);
+        return output.trim();
     }
 
     @Test

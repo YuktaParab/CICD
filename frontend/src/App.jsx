@@ -1,16 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-
-const request = async (url, options = {}) => {
-  const response = await fetch(url, { credentials: 'include', ...options })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    const requestError = new Error(data.error || 'Request failed')
-    requestError.status = response.status
-    requestError.data = data
-    throw requestError
-  }
-  return data
-}
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { request, runSelfHealing } from './api.js'
+import { STATUS_DETAILS, attemptPatchStatus, describePolicy, describeVerification, errorExcerpt, verifiedPatch } from './repairResult.js'
 
 function App() {
   const [connected, setConnected] = useState(false)
@@ -24,10 +14,25 @@ function App() {
   const [checkoutLoading, setCheckoutLoading] = useState(false)
   const [repairLoading, setRepairLoading] = useState(false)
   const [workingDirectory, setWorkingDirectory] = useState('')
+  const [checkoutCommitSha, setCheckoutCommitSha] = useState('')
   const [repairResult, setRepairResult] = useState(null)
-  const [buildLog, setBuildLog] = useState('npm test\n')
+  const [repairStartedAt, setRepairStartedAt] = useState(null)
+  const [publicationLoading, setPublicationLoading] = useState(false)
+  const [publicationResult, setPublicationResult] = useState(null)
+  const [now, setNow] = useState(Date.now())
+  const repairInFlight = useRef(false)
+  const [buildLog, setBuildLog] = useState('')
   const [page, setPage] = useState(window.location.pathname === '/pipeline-repair' ? 'pipeline-repair' : 'workspace')
   const [error, setError] = useState(new URLSearchParams(window.location.search).get('githubError') || '')
+
+  useEffect(() => {
+    if (!repairStartedAt) return undefined
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [repairStartedAt])
+
+  const elapsed = repairStartedAt ? Math.max(0, Math.floor((now - repairStartedAt) / 1000)) : 0
+  const elapsedLabel = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`
 
   const filteredRepositories = useMemo(() => repositories.filter((repository) => {
     const fullName = `${repository.owner?.login}/${repository.name}`.toLowerCase()
@@ -71,6 +76,7 @@ function App() {
     setSelectedBranch('')
     setBranches([])
     setWorkingDirectory('')
+    setCheckoutCommitSha('')
     setRepairResult(null)
     setError('')
     setBranchesLoading(true)
@@ -99,6 +105,7 @@ function App() {
     setCheckoutLoading(true)
     setError('')
     setWorkingDirectory('')
+    setCheckoutCommitSha('')
     setRepairResult(null)
     try {
       const owner = encodeURIComponent(selectedRepository.owner.login)
@@ -109,6 +116,7 @@ function App() {
         body: JSON.stringify({ branch: selectedBranch }),
       })
       setWorkingDirectory(result.workingDirectory)
+      setCheckoutCommitSha(result.commitSha)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -117,30 +125,61 @@ function App() {
   }
 
   const runRepair = async () => {
-    if (!workingDirectory || !buildLog.trim()) return
+    // A ref (not state) blocks a second click that lands before React re-renders the disabled button.
+    if (!workingDirectory || repairInFlight.current) return
+    repairInFlight.current = true
     setRepairLoading(true)
+    setRepairStartedAt(Date.now())
     setError('')
     setRepairResult(null)
+    setPublicationResult(null)
     try {
-      const result = await request('/api/self-healing/run', {
+      const outcome = await runSelfHealing({
+        buildLog,
+        repository: repositoryIdentifier,
+        branch: selectedBranch,
+        commitSha: checkoutCommitSha,
+        workingDirectory,
+      })
+      if (outcome.result) setRepairResult(outcome.result)
+      else setError(outcome.error)
+    } finally {
+      repairInFlight.current = false
+      setRepairLoading(false)
+      setRepairStartedAt(null)
+    }
+
+  }
+
+  const publishRepair = async () => {
+    if (!repairResult?.publicationId || !selectedRepository || !selectedBranch) return
+    setPublicationLoading(true)
+    setError('')
+    try {
+      const owner = selectedRepository.owner.login
+      const repo = selectedRepository.name
+      const repairBranch = `self-healing/${Date.now()}`
+      const result = await request('/api/github/publish', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          buildLog,
+          approved: true,
+          publicationId: repairResult.publicationId,
           repository: repositoryIdentifier,
-          workingDirectory,
+          owner,
+          repo,
+          baseBranch: selectedBranch,
+          repairBranch,
+          commitMessage: 'Apply verified self-healing repair',
+          pullRequestTitle: 'Apply verified self-healing repair',
+          pullRequestBody: 'This repair was generated and verified by the Self-Healing CI/CD Platform.',
         }),
       })
-      setRepairResult(result)
+      setPublicationResult(result)
     } catch (requestError) {
-      if (requestError.data?.status && requestError.data.attempts) {
-        setRepairResult(requestError.data)
-        setError('')
-      } else {
-        setError(requestError.message)
-      }
+      setError(requestError.message)
     } finally {
-      setRepairLoading(false)
+      setPublicationLoading(false)
     }
   }
 
@@ -154,7 +193,9 @@ function App() {
       <main className="app-shell">
         <nav className="topbar">
           <div className="brand"><span className="brand-mark">✦</span><span>Self-Healing CI/CD Platform</span></div>
-          <div className="connection-pill connected"><span className="status-dot" /> GitHub Connected ✓</div>
+          <div className={`connection-pill ${connected ? 'connected' : 'offline'}`}>
+            <span className="status-dot" /> {connected ? 'GitHub Connected ✓' : 'GitHub Not Connected'}
+          </div>
         </nav>
         <section className="workflow pipeline-page">
           <div className="eyebrow">MILESTONE 2 <span>•</span> PIPELINE / REPAIR</div>
@@ -165,6 +206,7 @@ function App() {
             <div className="selection-summary pipeline-selection">
               <div><small>Selected Repository</small><strong>{selectedRepository.owner.login}/{selectedRepository.name}</strong></div>
               <div><small>Selected Branch</small><strong>{selectedBranch}</strong></div>
+              {checkoutCommitSha && <div><small>Checked-out Commit</small><strong>{checkoutCommitSha}</strong></div>}
             </div>
           ) : (
             <div className="notice">Select a repository and branch before opening the pipeline workspace.</div>
@@ -180,40 +222,87 @@ function App() {
               {workingDirectory && (
                 <div className="connect-panel">
                   <h2>Run self-healing repair</h2>
-                  <p>Paste the failing build output. The backend will parse it, propose a patch, verify it, and stop at its retry limit.</p>
-                  <textarea className="search-input" rows="8" value={buildLog} onChange={(event) => setBuildLog(event.target.value)} aria-label="Build log" />
+                  <p>Paste the failing build output, or leave it empty and the backend will build the checkout in Docker to capture the real failure. It then proposes a patch, verifies it, and stops at its retry limit.</p>
+                  <textarea className="search-input" rows="8" value={buildLog} onChange={(event) => setBuildLog(event.target.value)}
+                    aria-label="Build log" placeholder={'Leave empty to detect the failure automatically, or paste output such as:\ncode.java:18: error: array creation with both dimension expression and initialization is illegal'} />
                   <div className="hero-actions">
-                    <button type="button" className="primary-button" onClick={runRepair} disabled={repairLoading || !buildLog.trim()}>
-                      {repairLoading ? 'Running repair...' : 'Start self-healing →'}
+                    <button type="button" className="primary-button" onClick={runRepair} disabled={repairLoading}>
+                      {repairLoading ? `Running repair... ${elapsedLabel}` : buildLog.trim() ? 'Start self-healing →' : 'Detect failure and self-heal →'}
                     </button>
                   </div>
+                  {repairLoading && <div className="notice">Building in Docker and waiting for the model. A run is stopped after about 5 minutes with a clear result; keep this page open.</div>}
                 </div>
               )}
-              {repairResult && (
-                <div className={`notice ${repairResult.status === 'SUCCESS' ? 'success' : 'error'}`}>
-                  <strong>Status: {repairResult.status}</strong>
-                  {repairResult.rootCause && <p>Root cause: {repairResult.rootCause.rootCause} ({Math.round((repairResult.rootCause.confidence || 0) * 100)}% confidence)</p>}
-                  {repairResult.repairPlan && <p>Strategy: {repairResult.repairPlan.repairStrategy}</p>}
-                  {repairResult.attempts?.length > 0 && (() => {
-                    const latestAttempt = repairResult.attempts[repairResult.attempts.length - 1]
-                    const patchStatus = latestAttempt.patchProposal?.success ? 'generated and applied' : 'not applied'
-                    return <p>Patch: {patchStatus}{latestAttempt.failureReason ? ` — ${latestAttempt.failureReason}` : ''}</p>
-                  })()}
-                  {repairResult.verification && (
-                    <p>
-                      Docker verification: {repairResult.verification.success ? 'passed' : 'failed'}
-                      {` (exit ${repairResult.verification.exitCode}, stage ${repairResult.verification.failureStage || 'complete'})`}
-                      {repairResult.verification.failureReason ? ` — ${repairResult.verification.failureReason}` : ''}
-                    </p>
-                  )}
-                  <p>Attempts: {repairResult.attempts?.length || 0}</p>
-                  {repairResult.attempts?.map((attempt) => (
-                    <div key={attempt.attemptNumber}>
-                      Attempt {attempt.attemptNumber}: {attempt.status}{attempt.failureReason ? ` — ${attempt.failureReason}` : ''}
-                    </div>
-                  ))}
-                </div>
-              )}
+              {repairResult && (() => {
+                const succeeded = repairResult.status === 'SUCCESS'
+                const attempts = repairResult.attempts || []
+                const patch = verifiedPatch(repairResult)
+                return (
+                  <div className={`notice ${succeeded ? 'success' : 'error'}`}>
+                    <strong>Status: {repairResult.status}</strong>
+                    {STATUS_DETAILS[repairResult.status] && <p>{STATUS_DETAILS[repairResult.status]}</p>}
+                    {repairResult.checkout && <p>Verified checkout: {repairResult.checkout.repository} · branch {repairResult.checkout.branch} · commit {repairResult.checkout.commitSha} · {repairResult.checkout.workingDirectory}</p>}
+                    {repairResult.rootCause && <p>Root cause: {repairResult.rootCause.rootCause} ({Math.round((repairResult.rootCause.confidence || 0) * 100)}% confidence)</p>}
+                    {repairResult.policyDecision && <p>Policy: {describePolicy(repairResult.policyDecision)}</p>}
+                    {repairResult.repairPlan && <p>Strategy: {repairResult.repairPlan.repairStrategy}{repairResult.repairPlan.relevantFilePath ? ` · file ${repairResult.repairPlan.relevantFilePath}` : ''}</p>}
+                    {repairResult.verification && <p>Docker verification: {describeVerification(repairResult.verification)}</p>}
+                    {repairResult.verification?.verificationCommand && (
+                      <p>Verification command (inside Docker): <code>{repairResult.verification.verificationCommand}</code></p>
+                    )}
+                    {repairResult.verification?.javaSources?.length > 0 && (
+                      <p>Java files passed to javac: <code>{repairResult.verification.javaSources.join(', ')}</code></p>
+                    )}
+                    {repairResult.verification
+                      && (repairResult.verification.stdout || repairResult.verification.stderr) && (
+                        <details>
+                          <summary>Full Docker verification output</summary>
+                          <pre className="output">
+                            {[repairResult.verification.stderr, repairResult.verification.stdout]
+                              .filter(Boolean).join('\n')}
+                          </pre>
+                        </details>
+                      )}
+                    <p>Attempts: {attempts.length}</p>
+                    {attempts.map((attempt) => (
+                      <div className="attempt" key={attempt.attemptNumber}>
+                        <div>
+                          Attempt {attempt.attemptNumber}: <strong>{attempt.status}</strong> — patch {attemptPatchStatus(attempt)}
+                          {attempt.patchProposal?.filePath ? ` (${attempt.patchProposal.filePath})` : ''}
+                        </div>
+                        {attempt.failureReason && <div>Reason: {attempt.failureReason}</div>}
+                        {attempt.verification && <div>Verification: {describeVerification(attempt.verification)}</div>}
+                        {errorExcerpt(attempt.verification) && <pre className="output">{errorExcerpt(attempt.verification)}</pre>}
+                      </div>
+                    ))}
+                    {patch && (
+                      <div className="attempt">
+                        <div>Verified patch: <code>{patch.filePath}</code> — {patch.summary}</div>
+                        {patch.explanation && <div>{patch.explanation}</div>}
+                        <div>The verified patch is isolated from the checked-out repository until you approve publication.</div>
+                        <details>
+                          <summary>Patched file content</summary>
+                          <pre className="output">{patch.replacementContent}</pre>
+                        </details>
+                      </div>
+                    )}
+                    {patch && repairResult.publicationId && !publicationResult && (
+                      <div className="attempt">
+                        <div>Verified locally. Publishing creates a branch and pull request only after your explicit approval.</div>
+                        <button type="button" className="secondary-button" onClick={publishRepair} disabled={publicationLoading}>
+                          {publicationLoading ? 'Publishing...' : 'Approve and create pull request'}
+                        </button>
+                      </div>
+                    )}
+                    {publicationResult && (
+                      <div className="attempt">
+                        Pull request created: <a href={publicationResult.pullRequestUrl} target="_blank" rel="noreferrer">
+                          {publicationResult.pullRequestUrl}
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
             </>
           )}
           <div className="hero-actions">
@@ -268,6 +357,7 @@ function App() {
                 <select value={selectedBranch} onChange={(event) => {
                   setSelectedBranch(event.target.value)
                   setWorkingDirectory('')
+                  setCheckoutCommitSha('')
                   setRepairResult(null)
                   setError('')
                 }} aria-label="Select branch">
